@@ -2,11 +2,10 @@
 cover (CLCT, %) and mixed-layer CAPE (CAPE_ML, J/kg).
 
 Domain lat 29.5–70.5: no Canaries, no Morocco south of 29.5°N (those spots
-get ECMWF wind). One bz2-compressed GRIB2 file per variable and step.
+get ECMWF wind). One GRIB2 file per variable and step (new DWD layout since 2026: p/<VAR>/r/<run>/s/PT<step>H00M.grib2).
 """
 from __future__ import annotations
 
-import bz2
 import datetime as dt
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -15,18 +14,16 @@ import numpy as np
 
 from .. import config
 from ..cells import map_cells
-from .base import SourceData, SourceStatus, decode_grib, extract, http_exists, http_get, log, stack_times
+from . import icon_native
+from .base import SourceData, SourceStatus, extract, http_exists, http_get, log, stack_times
 
 
 def _url(run: dt.datetime, var: str, step: int) -> str:
-    ymdh = run.strftime("%Y%m%d%H")
-    return (f"{config.ICON_EU_BASE}/{run:%H}/{var}/icon-eu_europe_regular-lat-lon_single-level_"
-            f"{ymdh}_{step:03d}_{config.ICON_EU_VARS[var]}.grib2.bz2")
+    return f"{config.ICON_EU_BASE}/{config.ICON_EU_VARS[var]}/r/{run:%Y-%m-%dT%H}:00/s/PT{step:03d}H00M.grib2"
 
 
 def _fr_land_url(run: dt.datetime) -> str:
-    return (f"{config.ICON_EU_BASE}/{run:%H}/fr_land/icon-eu_europe_regular-lat-lon_time-invariant_"
-            f"{run:%Y%m%d%H}_FR_LAND.grib2.bz2")
+    return f"{config.ICON_EU_BASE}/FR_LAND/r/{run:%Y-%m-%dT%H}:00/s/PT000H00M.grib2"
 
 
 def find_run(now: dt.datetime) -> dt.datetime | None:
@@ -57,9 +54,11 @@ def fetch(spots: list[dict], now: dt.datetime, cache_dir: str | None, workers: i
     log.info("ICON-EU run %s", run_s)
     nbytes = 0
 
+    index = icon_native.load_index(run)
+
     def get(url):
         raw = http_get(url)
-        return decode_grib(bz2.decompress(raw)), len(raw)
+        return icon_native.decode(raw, index), len(raw)
 
     # Prefer the nearest sea point (FR_LAND < 0.5) within 7 km, else nearest point.
     first, n = get(_url(run, "u_10m", 0))

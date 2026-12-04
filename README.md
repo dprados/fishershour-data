@@ -162,3 +162,5 @@ Each tile entry also carries `h0` (epoch seconds of the generation hour) and `hs
 best mode `bm` from `h0`, `null` without data) so the map can tell which spots are fishing well right now
 without downloading spot files; that adds ~130 bytes per spot to the tiles. Both fields are optional in
 the validator for older files, but the build always writes them.
+
+**DWD ICON-EU (2026-12-04):** DWD retired the regular-lat-lon files (`icon-eu/grib/...bz2`) and now publishes only the native triangular grid under `weather/nwp/v1/m/icon-eu/p/<VAR>/r/<run>/s/PT<step>H00M.grib2`. `sources/icon_native.py` reads the cell centres (`CLAT`/`CLON`) and resamples each field onto the old regular 0.0625° grid with nearest neighbour (scipy `cKDTree`), so the rest of the pipeline is unchanged. Needs `scipy`.

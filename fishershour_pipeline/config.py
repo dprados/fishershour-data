@@ -48,7 +48,8 @@ ECMWF_MAX_STEP = {"2d": 180}   # dew point only for fog on `h` (7 days): saves ~
 ECMWF_STEPS = list(range(0, 145, 3)) + list(range(150, 361, 6))
 
 # ------------------------------------------------------------------ DWD ICON-EU
-ICON_EU_BASE = "https://opendata.dwd.de/weather/nwp/icon-eu/grib"
+# DWD reorganised its open-data server in 2026: /weather/nwp/v1/m/<model>/p/<VAR>/r/<run>/s/PT<step>H00M.grib2 (plain GRIB2).
+ICON_EU_BASE = "https://opendata.dwd.de/weather/nwp/v1/m/icon-eu/p"
 ICON_EU_VARS = {"u_10m": "U_10M", "v_10m": "V_10M", "vmax_10m": "VMAX_10M", "clct": "CLCT", "cape_ml": "CAPE_ML"}
 ICON_EU_STEPS = list(range(0, 79)) + list(range(81, 121, 3))
 ICON_EU_DOMAIN = (29.5, 70.5, -23.5, 62.5)

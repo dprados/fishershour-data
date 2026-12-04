@@ -1,5 +1,6 @@
 # Runtime dependencies of the forecast build (GitHub Actions, Python 3.12).
 numpy>=2.0
+scipy>=1.11
 requests>=2.31
 eccodes>=2.38          # binary eccodeslib wheels, no system ecCodes needed
 xarray>=2024.6
