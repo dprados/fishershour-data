@@ -41,6 +41,48 @@ def find_run(now: dt.datetime, mirrors=None) -> tuple[dt.datetime, str] | None:
     return None
 
 
+def find_runs(now: dt.datetime, mirrors=None) -> tuple[dt.datetime, list[str]] | None:
+    """Newest 00z/12z run (360 h published for both streams) with every mirror that has it, preferred first."""
+    mirrors = mirrors or config.ECMWF_MIRRORS
+    base = now.replace(minute=0, second=0, microsecond=0, hour=12 if now.hour >= 12 else 0)
+    for k in range(5):
+        run = base - dt.timedelta(hours=12 * k)
+        have = [m for m in mirrors
+                if http_exists(_url(m, run, "wave", 360, "index")) and http_exists(_url(m, run, "oper", 360, "index"))]
+        if have:
+            # Probe the data, not only the index: put a mirror that cannot serve a GRIB message last.
+            ok = [m for m in have if _serves_data(m, run)]
+            return run, ok + [m for m in have if m not in ok]
+    return None
+
+
+def _serves_data(mirror: str, run: dt.datetime) -> bool:
+    try:
+        http_get(_url(mirror, run, "oper", 0, "grib2"), (0, 0))
+        return True
+    except Exception as e:  # noqa: BLE001
+        log.warning("ECMWF mirror %s answers the index but not the data: %s", mirror, e)
+        return False
+
+
+def get_with_fallback(mirrors: list[str], run: dt.datetime, stream: str, step: int, ext: str,
+                      byte_range: tuple[int, int] | None, failed: dict[str, int]) -> bytes:
+    """GET from the first mirror that works. A mirror can answer the run index and then fail on the data (AWS S3 answered
+    only 503 on 2026-12-03 and 2026-12-04): after 3 failures it is skipped unless it is the last one left."""
+    last: Exception | None = None
+    for m in mirrors:
+        if failed.get(m, 0) >= 3 and m != mirrors[-1]:
+            continue
+        try:
+            return http_get(_url(m, run, stream, step, ext), byte_range)
+        except Exception as e:  # noqa: BLE001 — try the next mirror
+            failed[m] = failed.get(m, 0) + 1
+            last = e
+            log.warning("ECMWF %s step %s failed on %s: %s", ext, step, m, e)
+    assert last is not None
+    raise last
+
+
 def parse_index(text: str) -> dict[str, tuple[int, int]]:
     """ECMWF `.index` (JSON lines) -> {param: (offset, last_byte)}."""
     out = {}
@@ -58,19 +100,20 @@ def parse_index(text: str) -> dict[str, tuple[int, int]]:
 def fetch(spots: list[dict], now: dt.datetime, cache_dir: str | None, workers: int = 12):
     """Return (wave SourceData|None, wind SourceData|None, [SourceStatus...])."""
     t0 = time.time()
-    found = find_run(now)
+    found = find_runs(now)
     if found is None:
         st = SourceStatus("ecmwf", False, time.time() - t0, "no complete 00z/12z run found")
         return None, None, [st]
-    run, mirror = found
+    run, mirrors = found
+    failed: dict[str, int] = {}
     run_s = run.strftime("%Y-%m-%dT%HZ")
-    log.info("ECMWF run %s from %s", run_s, mirror)
+    log.info("ECMWF run %s from %s", run_s, " then ".join(mirrors))
     nspots = len(spots)
     nbytes = 0
 
     # Indexes for every step of both streams.
     def get_index(stream, step):
-        return stream, step, parse_index(http_get(_url(mirror, run, stream, step, "index")).decode())
+        return stream, step, parse_index(get_with_fallback(mirrors, run, stream, step, "index", None, failed).decode())
 
     indexes: dict[tuple[str, int], dict] = {}
     with ThreadPoolExecutor(workers) as ex:
@@ -88,11 +131,14 @@ def fetch(spots: list[dict], now: dt.datetime, cache_dir: str | None, workers: i
         name = next((p for p in ALIASES.get(param, (param,)) if p in idx), None)
         if name is None:
             return None
-        data = http_get(_url(mirror, run, stream, step, "grib2"), idx[name])
+        data = get_with_fallback(mirrors, run, stream, step, "grib2", idx[name], failed)
         return decode_grib(data), len(data)
 
     # Masks from step 0: wave validity and land-sea mask for wind.
-    swh0, n1 = get_field("wave", 0, "swh")
+    first = get_field("wave", 0, "swh")
+    if first is None:  # no mirror served the step-0 wave index: report it instead of crashing the build
+        return None, None, [SourceStatus("ecmwf", False, time.time() - t0, "no wave index at step 0", nbytes, run_s)]
+    swh0, n1 = first
     lsm0, n2 = get_field("oper", 0, "lsm") or (None, 0)
     nbytes += n1 + n2
     wave_valid = np.isfinite(swh0.values)
