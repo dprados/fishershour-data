@@ -11,8 +11,8 @@ H_HOURS = 168
 TILE_HOURS = 36          # hourly scores of the best mode carried by each tile entry (h0/hs)
 H3_STEP = 3
 H3_N = 56
-DAILY_DAYS = 14          # daily.q / daily.qn length without GloFAS (GloFAS: up to 30)
-GLOFAS_DAYS = 30
+DAILY_DAYS = 14          # daily.q / daily.qn length without GloFAS (GloFAS: up to 15)
+GLOFAS_DAYS = 15         # GloFAS v5 control forecast: lead 24..360 h
 
 # ---------------------------------------------------------------- Copernicus Marine
 IBI_DOMAIN = (26.0, 56.0, -19.0, 5.0)
@@ -70,6 +70,8 @@ MITECO_LAYER = ("https://services-eu1.arcgis.com/RvnYk1PBUJ9rrAuT/arcgis/rest/se
                 "FeatureServer/0/query?where=1%3D1&outFields=*&outSR=4326&f=geojson")
 EWDS_URL = "https://ewds.climate.copernicus.eu/api"
 GLOFAS_AREA = [51.5, -10.0, 35.8, 10.0]   # N, W, S, E
+GLOFAS_VERSION = "version_5_0"   # fallback when the constraints call fails
+GLOFAS_MAX_AGE_DAYS = 7          # older runs are not worth showing
 
 # ------------------------------------------------------------------ EOT20
 EOT20_URL = "https://www.seanoe.org/data/00683/79489/data/85762.zip"

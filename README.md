@@ -45,7 +45,7 @@ computes the curve.
 | OpenStreetMap via Overpass API | slipways `v1/ramps/` | ODbL «© OpenStreetMap contributors» |
 | Hub'Eau hydrométrie (Eaufrance) | French flow `q` and normals `qn` | Licence Ouverte 2.0 |
 | MITECO Boletín Hidrológico (ArcGIS layer `Embalses_Mapa` of the official dashboard) | Spanish reservoir % and weekly change | reuse allowed citing MITECO (aviso legal, Ley 37/2007); provisional data |
-| GloFAS (CEMS, via EWDS) | 30-day river discharge forecast | CEMS-FLOODS licence, attribution; **disabled until `EWDS_API_KEY` exists** |
+| GloFAS (CEMS, via EWDS) | 15-day river discharge forecast | CEMS-FLOODS licence, attribution; **disabled until `EWDS_API_KEY` exists** |
 | EOT20 (DGFI-TUM) | tide constants | CC BY 4.0 |
 | OpenStreetMap (Geofabrik extracts, land polygons) | spots, names, orientation | ODbL — `data/spots/*.json` is a derivative database under ODbL |
 | Junta de Castilla y León, IDECyL WFS `pesca:pesca_cyl_tramos_v` | cotos, escenarios and AREC/ARE river stretches | LICENCIA-IGCYL-C: credit «©Junta de Castilla y León», data free at www.jcyl.es |
@@ -162,5 +162,7 @@ Each tile entry also carries `h0` (epoch seconds of the generation hour) and `hs
 best mode `bm` from `h0`, `null` without data) so the map can tell which spots are fishing well right now
 without downloading spot files; that adds ~130 bytes per spot to the tiles. Both fields are optional in
 the validator for older files, but the build always writes them.
+
+**GloFAS v5.0 (2026-12-09):** Copernicus moved `cems-glofas-forecast` to GloFAS v5.0 and changed the request: `system_version` is now `version_4_0`/`version_5_0` (no `operational`), new `forcing` (`ecmwf_ifs`) and `timespan` (`time_mean`), the variable is `average_river_discharge_in_the_last_24_hours`, `data_format` is `grib`, `hydrological_model` is gone and the control forecast only reaches 360 h (15 days). The old request returned `MultiAdaptorNoDataError` (HTTP 400 on the results). EWDS also publishes runs days late, so `sources/glofas.py` first asks the constraints endpoint for the newest version and the run dates that exist, and takes the newest run up to 7 days old.
 
 **DWD ICON-EU (2026-12-04):** DWD retired the regular-lat-lon files (`icon-eu/grib/...bz2`) and now publishes only the native triangular grid under `weather/nwp/v1/m/icon-eu/p/<VAR>/r/<run>/s/PT<step>H00M.grib2`. `sources/icon_native.py` reads the cell centres (`CLAT`/`CLON`) and resamples each field onto the old regular 0.0625° grid with nearest neighbour (scipy `cKDTree`), so the rest of the pipeline is unchanged. Needs `scipy`.

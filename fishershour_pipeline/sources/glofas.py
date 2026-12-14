@@ -4,8 +4,10 @@ Optional: runs only when the `EWDS_API_KEY` secret is set (personal access token
 ewds.climate.copernicus.eu account that accepted the CEMS-FLOODS licence for `cems-glofas-forecast`).
 Without it the source reports `nokey` and `daily.q` stays from Hub'Eau (or null).
 
-Request: control forecast, river_discharge_in_the_last_24_hours, leadtime 24..720 h, area GLOFAS_AREA,
-grib2. Each river spot takes, within ±2 grid cells (0.05°), the cell with the largest mean discharge
+Request (dataset layout since GloFAS v5.0, 2026-12-09): newest `system_version`, forcing ecmwf_ifs,
+control forecast, time_mean average_river_discharge_in_the_last_24_hours, leadtime 24..360 h, area
+GLOFAS_AREA, grib. The constraints endpoint says which run dates exist (EWDS publishes with delay), so we
+ask for the newest one within GLOFAS_MAX_AGE_DAYS instead of guessing. Each river spot takes, within ±2 grid cells (0.05°), the cell with the largest mean discharge
 (snaps the point onto the modelled channel).
 Attribution: "Generated using Copernicus Emergency Management Service information [year]".
 """
@@ -36,24 +38,28 @@ def fetch(spots: list[dict], now: dt.datetime, work_dir: str):
         return {}, SourceStatus("glofas", False, 0.0, "cdsapi not installed")
     os.makedirs(work_dir, exist_ok=True)
     target = os.path.join(work_dir, "glofas.grib2")
+    version, runs = _available(key, now)
+    if not runs:
+        runs = [(now - dt.timedelta(days=b)).date() for b in range(3)]
     last_err = None
-    for back in range(3):            # today's run, else the previous days
-        run = (now - dt.timedelta(days=back)).date()
+    for run in runs[:3]:
         try:
             c = cdsapi.Client(url=config.EWDS_URL, key=key, quiet=True, progress=False)
             c.retrieve("cems-glofas-forecast", {
-                "system_version": ["operational"], "hydrological_model": ["lisflood"],
-                "product_type": ["control_forecast"], "variable": "river_discharge_in_the_last_24_hours",
+                "system_version": [version], "forcing": ["ecmwf_ifs"],
+                "product_type": ["control_forecast"], "timespan": ["time_mean"],
+                "variable": ["average_river_discharge_in_the_last_24_hours"],
                 "year": [f"{run.year}"], "month": [f"{run.month:02d}"], "day": [f"{run.day:02d}"],
                 "leadtime_hour": [str(h) for h in range(24, 24 * config.GLOFAS_DAYS + 1, 24)],
-                "area": config.GLOFAS_AREA, "data_format": "grib2", "download_format": "unarchived",
+                "area": config.GLOFAS_AREA, "data_format": "grib", "download_format": "unarchived",
             }, target)
             break
         except Exception as e:  # noqa: BLE001
             last_err = e
             log.warning("GloFAS %s failed: %s", run, e)
     else:
-        return {}, SourceStatus("glofas", False, time.time() - t0, f"retrieve failed: {last_err}")
+        why = last_err or f"no run in the last {config.GLOFAS_MAX_AGE_DAYS} days"
+        return {}, SourceStatus("glofas", False, time.time() - t0, f"retrieve failed: {why}")
     with open(target, "rb") as f:
         raw = f.read()
     fields = [decode_grib(m) for m in split_grib(raw)]
@@ -80,4 +86,38 @@ def fetch(spots: list[dict], now: dt.datetime, work_dir: str):
         # discharge "in the last 24 h" valid at run+24h*k -> the day before the valid time
         start = (dt.datetime.fromtimestamp(fields[0].valid_time, dt.timezone.utc) - dt.timedelta(days=1)).date()
         out[i] = (start, series)
-    return out, SourceStatus("glofas", True, time.time() - t0, f"{len(out)} river spots", len(raw))
+    return out, SourceStatus("glofas", True, time.time() - t0, f"{len(out)} river spots, run {run}", len(raw))
+
+
+def _available(key: str, now: dt.datetime) -> tuple[str, list[dt.date]]:
+    """Newest system_version and the run dates EWDS has for it, newest first, within GLOFAS_MAX_AGE_DAYS.
+    On any error returns the default version and no dates (the caller then guesses the last days)."""
+    import requests
+
+    url = f"{config.EWDS_URL}/retrieve/v1/processes/cems-glofas-forecast/constraints"
+    head = {"PRIVATE-TOKEN": key}
+    base = {"forcing": ["ecmwf_ifs"], "product_type": ["control_forecast"], "timespan": ["time_mean"],
+            "variable": ["average_river_discharge_in_the_last_24_hours"]}
+    version = config.GLOFAS_VERSION
+    try:
+        r = requests.post(url, json={"inputs": base}, headers=head, timeout=60)
+        r.raise_for_status()
+        versions = sorted(r.json().get("system_version", []))
+        if versions:
+            version = versions[-1]
+        today = now.date()
+        oldest = today - dt.timedelta(days=config.GLOFAS_MAX_AGE_DAYS)
+        months = sorted({(today.year, today.month), (oldest.year, oldest.month)}, reverse=True)
+        runs = []
+        for y, m in months:
+            sel = dict(base, system_version=[version], year=[f"{y}"], month=[f"{m:02d}"])
+            r = requests.post(url, json={"inputs": sel}, headers=head, timeout=60)
+            r.raise_for_status()
+            for d in r.json().get("day", []):
+                day = dt.date(y, m, int(d))
+                if oldest <= day <= today:
+                    runs.append(day)
+        return version, sorted(set(runs), reverse=True)
+    except Exception as e:  # noqa: BLE001
+        log.warning("GloFAS constraints failed: %s", e)
+        return version, []
